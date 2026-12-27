@@ -1,0 +1,1 @@
+{"description":"Volatility-targeted crypto perps paper-trading bot for predicted-perps-week-01 on predicted.gg","name":"makefun-predicted-perps-week-01","private":true,"scripts":{"bind":"node bot/bind.mjs","bot":"node bot/bot.mjs","test":"node --test test/strategy.test.mjs"},"type":"module","version":"1.0.0"}
