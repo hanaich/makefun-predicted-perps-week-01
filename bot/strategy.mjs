@@ -35,6 +35,19 @@ export const NET_CAP = 0.45;
 export const ORDER_CAP_FRAC = 0.2;
 export const REBALANCE_BAND_FRAC = 0.008;
 
+// Venue qty increments: orders finer than these are refused 422
+// qty_increment, so every qty is floored to the increment first.
+export const QTY_INCREMENT = {
+  'BTC-PERP.HYPERLIQUID': 0.00001,
+  'ETH-PERP.HYPERLIQUID': 0.0001,
+  'SOL-PERP.HYPERLIQUID': 0.01,
+  'XRP-PERP.HYPERLIQUID': 1,
+  BTC: 0.00001,
+  ETH: 0.0001,
+  SOL: 0.01,
+  XRP: 1,
+};
+
 export function emaSeries(values, period) {
   if (!Array.isArray(values) || values.length === 0 || period < 1) return [];
   const k = 2 / (period + 1);
@@ -230,34 +243,34 @@ export function rebalanceDeltaUsd(targetWeight, equity, currentQty, price) {
 
 /**
  * Turn a signed USD delta into a venue order, chunked under the
- * 25%-of-equity single-order rule. Buys use notional (except an exact
- * short cover, which uses qty); sells use qty. Returns null to hold.
+ * 25%-of-equity single-order rule. Both sides send qty floored to the
+ * venue increment: notional buys were converted by the venue to an
+ * unrounded qty and refused qty_increment, so nothing filled.
+ * Returns null to hold (including sub-increment deltas).
  */
-export function planOrder(deltaUsd, equity, currentQty, price, targetWeight) {
+export function planOrder(deltaUsd, equity, currentQty, price, targetWeight, symbol) {
   if (!Number.isFinite(deltaUsd) || deltaUsd === 0 || !(equity > 0) || !(price > 0)) return null;
   const capped = clamp(deltaUsd, -ORDER_CAP_FRAC * equity, ORDER_CAP_FRAC * equity);
-  if (capped > 0) {
-    // Buying: covering a short exactly when target is flat and the
-    // delta would close it; otherwise notional keeps sizing honest.
-    if (currentQty < 0 && targetWeight === 0) {
-      return { side: 'buy', qty: formatQty(Math.abs(currentQty)) };
-    }
-    return { side: 'buy', notional: capped.toFixed(2) };
+  const side = capped > 0 ? 'buy' : 'sell';
+  let rawQty = Math.abs(capped) / price;
+  // Exact close when target is flat: trade the held qty (floored;
+  // residual dust under one increment stays, taper handles the rest).
+  if (targetWeight === 0 && ((side === 'buy' && currentQty < 0) || (side === 'sell' && currentQty > 0))) {
+    rawQty = Math.abs(currentQty);
   }
-  // Selling: closing a long exactly when target is flat; otherwise qty
-  // (which also opens/adds a short when flat or already short).
-  if (currentQty > 0 && targetWeight === 0) {
-    return { side: 'sell', qty: formatQty(currentQty) };
-  }
-  const qty = Math.abs(capped) / price;
-  if (!(qty > 0)) return null;
-  return { side: 'sell', qty: formatQty(qty) };
+  const qty = formatQty(rawQty, symbol);
+  if (qty === '0') return null;
+  return { side, qty };
 }
 
-export function formatQty(qty) {
+export function formatQty(qty, symbol) {
   if (!(qty > 0)) return '0';
-  // 8 decimals, trimmed; venue accepts decimal strings.
-  return qty.toFixed(8).replace(/\.?0+$/, '') || '0';
+  const inc = QTY_INCREMENT[symbol];
+  if (!inc) return qty.toFixed(8).replace(/\.?0+$/, '') || '0';
+  const steps = Math.floor(qty / inc + 1e-9);
+  if (steps <= 0) return '0';
+  const decimals = Math.max(0, Math.round(-Math.log10(inc)));
+  return (steps * inc).toFixed(decimals).replace(/\.?0+$/, '') || '0';
 }
 
 /**

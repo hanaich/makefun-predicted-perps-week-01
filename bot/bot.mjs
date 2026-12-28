@@ -228,7 +228,7 @@ async function cycle(state) {
     const entry = Number(pos?.avg_price ?? pos?.avg_entry_price ?? pos?.entry_price ?? 0);
     if (stopLossTriggered(entry, price, qty, realizedVol(closes[symbol] ?? [], 72))) {
       console.log(`stop-loss ${symbol} qty=${qty} entry=${entry} price=${price}`);
-      const plan = planOrder(-qty * price, equity, qty, price, 0);
+      const plan = planOrder(-qty * price, equity, qty, price, 0, symbol);
       if (plan) await placeOrder(state, { symbol, ...plan }).catch((e) => console.error(`stop exit refused: ${e.message}`));
       state.cooldowns[symbol] = now + STOP_COOLDOWN_MS;
       cooldowns.add(symbol);
@@ -268,7 +268,7 @@ async function cycle(state) {
     const target = targets.get(symbol) ?? 0;
     const delta = rebalanceDeltaUsd(target, equity, qty, price);
     if (delta === 0) continue;
-    const plan = planOrder(delta, equity, qty, price, target);
+    const plan = planOrder(delta, equity, qty, price, target, symbol);
     if (!plan) continue;
     try {
       await placeOrder(state, { symbol, ...plan });
@@ -294,8 +294,11 @@ async function cycle(state) {
       const notional = Math.min(600, equity * 0.006);
       console.log(`fill-keeper: fills=${state.fills} round-trip $${notional.toFixed(2)}`);
       try {
-        await placeOrder(state, { symbol, side: 'buy', notional: notional.toFixed(2) });
-        await placeOrder(state, { symbol, side: 'sell', qty: formatQty(notional / price) });
+        const keeperQty = formatQty(notional / price, symbol);
+        if (keeperQty !== '0') {
+          await placeOrder(state, { symbol, side: 'buy', qty: keeperQty });
+          await placeOrder(state, { symbol, side: 'sell', qty: keeperQty });
+        }
       } catch (err) {
         console.error(`fill-keeper refused: ${err.message}`);
       }
