@@ -110,16 +110,29 @@ test('rebalance band holds small deltas, exits always execute', () => {
 });
 
 test('planOrder chunks under 25% rule and closes exactly', () => {
-  const buy = planOrder(50000, 100000, 0, 100000, 0.2);
-  assert.equal(buy.side, 'buy');
-  assert.equal(buy.notional, '20000.00'); // capped at 20% of equity
-  const closeLong = planOrder(-5000, 100000, 0.05, 100000, 0);
+  const buy = planOrder(50000, 100000, 0, 100000, 0.2, 'BTC-PERP.HYPERLIQUID');
+  assert.deepEqual(buy, { side: 'buy', qty: '0.2' }); // capped 20% equity, qty not notional
+  const closeLong = planOrder(-5000, 100000, 0.05, 100000, 0, 'BTC-PERP.HYPERLIQUID');
   assert.deepEqual(closeLong, { side: 'sell', qty: '0.05' });
-  const coverShort = planOrder(5000, 100000, -0.05, 100000, 0);
+  const coverShort = planOrder(5000, 100000, -0.05, 100000, 0, 'BTC-PERP.HYPERLIQUID');
   assert.deepEqual(coverShort, { side: 'buy', qty: '0.05' });
-  const openShort = planOrder(-10000, 100000, 0, 50000, -0.1);
+  const openShort = planOrder(-10000, 100000, 0, 50000, -0.1, 'BTC-PERP.HYPERLIQUID');
   assert.deepEqual(openShort, { side: 'sell', qty: '0.2' });
-  assert.equal(planOrder(0, 100000, 0, 100, 0), null);
+  assert.equal(planOrder(0, 100000, 0, 100, 0, 'BTC-PERP.HYPERLIQUID'), null);
+});
+
+test('qty floored to venue increment per symbol, sub-increment skipped', () => {
+  assert.equal(formatQty(0.123456789, 'BTC-PERP.HYPERLIQUID'), '0.12345');
+  assert.equal(formatQty(1.23456789, 'ETH-PERP.HYPERLIQUID'), '1.2345');
+  assert.equal(formatQty(12.3456, 'SOL-PERP.HYPERLIQUID'), '12.34');
+  assert.equal(formatQty(1234.56, 'XRP-PERP.HYPERLIQUID'), '1234');
+  assert.equal(formatQty(0.000001, 'BTC-PERP.HYPERLIQUID'), '0');
+  assert.equal(formatQty(0.5, 'XRP-PERP.HYPERLIQUID'), '0');
+  // $10 of XRP at $2.50 = 4 exactly; $1 = 0.4 -> sub-increment null
+  assert.deepEqual(planOrder(10, 100000, 0, 2.5, 0.01, 'XRP-PERP.HYPERLIQUID'), { side: 'buy', qty: '4' });
+  assert.equal(planOrder(1, 100000, 0, 2.5, 0.01, 'XRP-PERP.HYPERLIQUID'), null);
+  const sol = planOrder(-1000, 100000, 0, 59.123, -0.1, 'SOL-PERP.HYPERLIQUID');
+  assert.equal(sol.qty, '16.91'); // 1000/59.123=16.9139 floored to 0.01
 });
 
 test('fill keeper pacing', () => {
@@ -145,7 +158,8 @@ test('bind nonce shape and determinism', () => {
 });
 
 test('formatQty trims zeros', () => {
-  assert.equal(formatQty(0.05), '0.05');
-  assert.equal(formatQty(2), '2');
-  assert.equal(formatQty(0), '0');
+  assert.equal(formatQty(0.05, 'BTC'), '0.05');
+  assert.equal(formatQty(2, 'XRP'), '2');
+  assert.equal(formatQty(0, 'BTC'), '0');
+  assert.equal(formatQty(0.050000001, 'BTC'), '0.05');
 });
